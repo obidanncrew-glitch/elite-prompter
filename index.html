@@ -176,6 +176,31 @@ select { background: var(--stage); border: 1px solid var(--line); border-radius:
   .field { grid-template-columns: 1fr; }
   .pace { display: none; }
 }
+/* Video recording: the reading line moves up near the camera lens, the extra buttons
+   step aside, and a small picture of you sits in the corner so you can check framing. */
+#recBtn { border-color: var(--tally); color: #fff; }
+#recBtn::before, #recStop::before { content: ""; display: inline-block; width: .6em; height: .6em; border-radius: 50%; background: var(--tally); margin-right: .45em; vertical-align: .02em; }
+#recStop { background: var(--tally); border-color: var(--tally); color: #fff; font-weight: 700; font-variant-numeric: tabular-nums; }
+#recStop::before { background: #fff; animation: blink 1.2s steps(2, start) infinite; }
+@keyframes blink { to { visibility: hidden; } }
+body.recording .brand, body.recording #edit, body.recording #slidesBtn, body.recording #set, body.recording #mic, body.recording #recBtn, body.recording .pace { display: none; }
+body.recording .dock, body.recording .slidebar { display: none; }
+body.recording .bar { justify-content: space-between; }
+body.recording #text { padding-top: 16vh; }
+body.recording .guide { top: 16%; }
+body.recording #banner { bottom: auto; top: 8px; }
+#cam {
+  position: absolute; right: max(12px, env(safe-area-inset-right, 0px)); bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  width: min(30vw, 170px); max-height: 32vh; object-fit: cover; border-radius: 12px; border: 2px solid var(--tally); background: #000; z-index: 1; opacity: .9;
+}
+.selfie { transform: scaleX(-1); }
+#camBig { width: 100%; max-height: 30vh; object-fit: contain; border-radius: 10px; background: #000; }
+#count {
+  position: absolute; left: 50%; top: 18%; transform: translate(-50%, -50%); font-size: 120px; font-weight: 700; color: var(--tally);
+  text-shadow: 0 6px 30px rgba(0,0,0,.7); z-index: 3; pointer-events: none;
+}
+#takeVideo { width: 100%; max-height: 50vh; border-radius: 10px; background: #000; }
+#recStatus, #takeInfo { font-size: 13px; color: var(--dim); }
 @media (prefers-reduced-motion: reduce) { .ln, .w { transition: none; } }
 </style>
 
@@ -188,6 +213,8 @@ select { background: var(--stage); border: 1px solid var(--line); border-radius:
   <button id="edit" type="button">Script</button>
   <button id="slidesBtn" type="button">Slides</button>
   <button id="set" type="button">Settings</button>
+  <button id="recBtn" type="button">Record video</button>
+  <button id="recStop" type="button" hidden>Stop 0:00</button>
 </header>
 
 <div class="slidebar" id="slidebar" hidden>
@@ -203,6 +230,8 @@ select { background: var(--stage); border: 1px solid var(--line); border-radius:
   <div class="guide"></div>
   <div id="note" hidden></div>
   <div id="banner" hidden><small>Waiting for you</small><b id="next"></b></div>
+  <video id="cam" class="selfie" playsinline muted autoplay hidden></video>
+  <div id="count" hidden></div>
 </main>
 
 <footer class="dock">
@@ -274,6 +303,29 @@ select { background: var(--stage); border: 1px solid var(--line); border-radius:
       <div class="offline"><button id="offBtn" type="button">Get ready for offline</button><span id="offStatus"></span></div></div>
     <p>Shortcuts: Space starts or stops your voice. Up and down arrows move a line. Tap any word to jump there.</p>
     <div class="row"><button id="closeSet" class="primary" type="button">Done</button></div>
+  </div>
+</div>
+
+<div class="sheet" id="recSheet" hidden>
+  <div class="card">
+    <h2>Record a video</h2>
+    <p>Your script scrolls near the top of the screen, close to the camera, and follows your voice while you record. Hold the phone upright for Reels, Shorts and TikTok, or sideways for YouTube.</p>
+    <video id="camBig" class="selfie" playsinline muted autoplay></video>
+    <div class="field"><label for="camFace">Camera</label><select id="camFace"><option value="user">Front (selfie)</option><option value="environment">Back</option></select></div>
+    <div class="field"><label for="camQ">Quality</label><select id="camQ"><option value="720">Standard (720p, smaller file)</option><option value="1080">High (1080p)</option></select></div>
+    <div class="field"><label for="camShow">See yourself</label><select id="camShow"><option value="1">Small picture in the corner</option><option value="0">Hide while recording</option></select></div>
+    <span id="recStatus"></span>
+    <div class="row"><button id="cancelRec" type="button">Cancel</button><button id="startRec" class="primary" type="button">Start recording</button></div>
+  </div>
+</div>
+
+<div class="sheet" id="takeSheet" hidden>
+  <div class="card">
+    <h2>Your video</h2>
+    <video id="takeVideo" playsinline controls></video>
+    <span id="takeInfo"></span>
+    <p>Save it before you record again. On iPhone, tap Save video and choose <b>Save Video</b> to put it in Photos.</p>
+    <div class="row"><button id="takeReport" type="button">Session report</button><button id="takeAgain" type="button">Record again</button><button id="takeDownload" type="button">Download file</button><button id="takeShare" class="primary" type="button">Save video</button><button id="takeDone" type="button">Done</button></div>
   </div>
 </div>
 
@@ -703,7 +755,7 @@ function aim() {
   // How far through this line the speaker is: 0 at its first word, nearly 1 at its last.
   const frac = F.st.pos >= n ? 1 : (i - first) / (last - first + 1);
   const y = top + (nextTop - top) * frac;
-  targetTop = Math.max(0, Math.min(sc.scrollHeight - sc.clientHeight, y - sc.clientHeight * 0.33 + spans[i].offsetHeight * 0.2));
+  targetTop = Math.max(0, Math.min(sc.scrollHeight - sc.clientHeight, y - sc.clientHeight * (document.body.classList.contains('recording') ? 0.16 : 0.33) + spans[i].offsetHeight * 0.2));
   if (!animating) { animating = true; curTop = sc.scrollTop; vel = 0; lastFrame = 0; requestAnimationFrame(step); }
 }
 function step(now) {
@@ -888,7 +940,9 @@ async function startLocal(keepNote) {
     return;
   }
   const Ctx = window.AudioContext || window.webkitAudioContext;
-  const ctx = new Ctx();
+  // While recording, the audio was switched on in the Start recording tap.
+  const ctx = takeCtx || new Ctx();
+  takeCtx = null;
   ctx.resume().catch(() => {}); // must happen inside the tap on iPhone
   local = { ctx };
   listening = true;
@@ -897,15 +951,19 @@ async function startLocal(keepNote) {
   if (!keepNote) note('');
   heard(voskModel || store.get('offline', '') === '1' ? 'starting…' : 'getting on-device listening ready (first time downloads about 40 MB)…');
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 } });
-    local.stream = stream;
+    // While recording, listen to the camera's own microphone, so the phone never has
+    // to share its mic between two users (iPhone mutes one of them if it does).
+    const shared = recorder && camStream && camStream.getAudioTracks().length;
+    const stream = shared ? new MediaStream(camStream.getAudioTracks())
+      : await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 } });
+    if (!shared) local.stream = stream;
     startMeter(ctx, stream);
     if (!voskModel) {
       const t0 = Date.now();
       const tick = setInterval(() => heard('downloading the speech engine… ' + Math.round((Date.now() - t0) / 1000) + ' s (about 40 MB the first time, then never again)'), 1000);
       try { await loadModel(); } finally { clearInterval(tick); }
     }
-    if (!listening || !local || local.ctx !== ctx) { stream.getTracks().forEach(t => t.stop()); return; }
+    if (!listening || !local || local.ctx !== ctx) { if (!shared) stream.getTracks().forEach(t => t.stop()); return; }
     // Listening for the script's own words (plus "[unk]" for anything else) makes the small
     // offline model far more accurate, at every speaking speed.
     const vocab = [...new Set(words.map(norm).filter(w => w && !/\d/.test(w)))];
@@ -1011,7 +1069,7 @@ $('text').addEventListener('click', e => {
 });
 document.addEventListener('keydown', e => {
   if (e.target.matches('input, textarea, select') || !$('editSheet').hidden) return;
-  if (e.code === 'Space') { e.preventDefault(); listening ? stopMic(true) : startMic(); }
+  if (e.code === 'Space') { e.preventDefault(); if (recorder) stopRecording(); else if ($('recSheet').hidden && $('takeSheet').hidden) listening ? stopMic(true) : startMic(); }
   if (deck.count && (e.key === 'ArrowRight' || e.key === 'PageDown')) { e.preventDefault(); setSlide(deck.slide + 1); return; }
   if (deck.count && (e.key === 'ArrowLeft' || e.key === 'PageUp')) { e.preventDefault(); setSlide(deck.slide - 1); return; }
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -1021,6 +1079,168 @@ document.addEventListener('keydown', e => {
     if (i >= 0) { F.setPos(i); F.st.lastMatchHeard = finalCount + interim.length; render(false); }
   }
 });
+
+// Video recording. The camera and microphone are opened once; the same stream is
+// recorded and also feeds on-device listening, so voice-follow keeps working on camera.
+let camStream = null, recorder = null, chunks = [], recStart = 0, recTick = 0, takeCtx = null, take = null;
+const IS_MOBILE = IS_IOS || /Android/i.test(navigator.userAgent);
+function recMime() {
+  if (!window.MediaRecorder) return null;
+  const types = ['video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
+  for (const t of types) { try { if (MediaRecorder.isTypeSupported(t)) return t; } catch (e) {} }
+  return '';
+}
+function recStatus(t) { $('recStatus').textContent = t || ''; }
+// Phones listen on the device while recording (one mic, works offline); a laptop keeps
+// its usual choice, since its browser speech can listen alongside the camera.
+function recEngine() {
+  if (cfg.engine === 'browser' && SR) return 'browser';
+  return IS_MOBILE ? 'local' : engineToUse();
+}
+async function openCamera() {
+  closeCamera();
+  const h = +$('camQ').value;
+  const portrait = innerHeight > innerWidth;
+  const video = { facingMode: $('camFace').value, height: { ideal: portrait ? h * 16 / 9 : h }, width: { ideal: portrait ? h : h * 16 / 9 }, frameRate: { ideal: 30 } };
+  const audio = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+  recStatus('Opening the camera…');
+  $('startRec').disabled = true;
+  try {
+    camStream = await navigator.mediaDevices.getUserMedia({ video, audio });
+  } catch (err) {
+    const denied = err && (err.name === 'NotAllowedError' || err.name === 'SecurityError');
+    recStatus(denied ? 'The camera or microphone is blocked. Allow both for this site in your browser settings, then try again.'
+      : 'The camera could not open. Close other apps that use it, then try again.');
+    return;
+  }
+  const selfie = $('camFace').value === 'user';
+  [$('camBig'), $('cam')].forEach(v => { v.srcObject = camStream; v.classList.toggle('selfie', selfie); v.play().catch(() => {}); });
+  if (recEngine() === 'local' && !voskModel) {
+    recStatus('Getting voice-follow ready (about 40 MB the first time)…');
+    try { await loadModel(); } catch (err) { recStatus('Voice-follow could not download, so the script won\'t follow you this time. You can still record, and tap words to move along.'); $('startRec').disabled = false; return; }
+  }
+  const s = camStream.getVideoTracks()[0].getSettings();
+  recStatus(s.width ? 'Camera ready: ' + s.width + ' × ' + s.height + '.' : 'Camera ready.');
+  $('startRec').disabled = false;
+}
+function closeCamera() {
+  if (camStream) camStream.getTracks().forEach(t => t.stop());
+  camStream = null;
+  [$('camBig'), $('cam')].forEach(v => { v.srcObject = null; });
+}
+function openRecSheet() {
+  if (listening) stopMic(false);
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || recMime() === null) {
+    note('This browser cannot record video. On iPhone use Safari; on Android or a computer use Chrome or Edge.');
+    return;
+  }
+  $('recSheet').hidden = false;
+  openCamera();
+}
+function fmtTime(ms) { const t = Math.floor(ms / 1000); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); }
+function startRecording() {
+  if (!camStream) return;
+  // Switch audio on inside this tap (iPhone needs that), then count down 3, 2, 1.
+  if (recEngine() === 'local') {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    takeCtx = new Ctx(); takeCtx.resume().catch(() => {});
+  }
+  $('recSheet').hidden = true;
+  document.body.classList.add('recording');
+  $('recBtn').hidden = true; $('recStop').hidden = false; $('recStop').textContent = 'Stop 0:00';
+  if (F.st.pos >= words.length) F.setPos(0);
+  queue = []; session.start = 0; render(true);
+  $('cam').hidden = $('camShow').value !== '1';
+  let n = 3;
+  const cd = $('count');
+  cd.hidden = false; cd.textContent = n;
+  const tick = setInterval(() => {
+    n--;
+    if (!document.body.classList.contains('recording')) { clearInterval(tick); cd.hidden = true; return; }
+    if (n > 0) { cd.textContent = n; return; }
+    clearInterval(tick); cd.hidden = true;
+    beginRecorder();
+  }, 1000);
+}
+function beginRecorder() {
+  const mime = recMime();
+  const h = +$('camQ').value;
+  try {
+    recorder = new MediaRecorder(camStream, Object.assign({ videoBitsPerSecond: h >= 1080 ? 8000000 : 5000000, audioBitsPerSecond: 128000 }, mime ? { mimeType: mime } : {}));
+  } catch (err) {
+    try { recorder = new MediaRecorder(camStream); } catch (e) { note('Recording could not start in this browser.'); endRecordingUI(); return; }
+  }
+  chunks = [];
+  recorder.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+  recorder.onstop = finishTake;
+  recorder.start(1000);
+  recStart = Date.now();
+  recTick = setInterval(() => { $('recStop').textContent = 'Stop ' + fmtTime(Date.now() - recStart); }, 500);
+  if (recEngine() === 'local') startLocal(false); else { takeCtx = null; startBrowser(); }
+}
+function endRecordingUI() {
+  clearInterval(recTick);
+  document.body.classList.remove('recording');
+  $('recBtn').hidden = false; $('recStop').hidden = true; $('cam').hidden = true; $('count').hidden = true;
+  if (takeCtx) { takeCtx.close().catch(() => {}); takeCtx = null; }
+  render(true);
+}
+function stopRecording() {
+  if (listening) stopMic(false);
+  if (recorder && recorder.state !== 'inactive') { const r = recorder; r.stop(); }
+  else { recorder = null; closeCamera(); endRecordingUI(); }
+}
+function finishTake() {
+  const type = (recorder && recorder.mimeType) || (chunks[0] && chunks[0].type) || 'video/webm';
+  const ms = Date.now() - recStart;
+  recorder = null;
+  closeCamera();
+  endRecordingUI();
+  if (take) URL.revokeObjectURL(take.url);
+  const blob = new Blob(chunks, { type });
+  chunks = [];
+  const ext = /mp4/.test(type) ? 'mp4' : 'webm';
+  const d = new Date();
+  const name = 'Elite Prompter ' + d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0') + ' ' + String(d.getHours()).padStart(2, '0') + '.' + String(d.getMinutes()).padStart(2, '0') + '.' + ext;
+  take = { blob, url: URL.createObjectURL(blob), name, saved: false };
+  $('takeVideo').src = take.url;
+  $('takeInfo').textContent = fmtTime(ms) + ' long, ' + (blob.size / 1048576).toFixed(1) + ' MB, ' + ext.toUpperCase() + ' file.';
+  const file = new File([blob], name, { type });
+  $('takeShare').hidden = !(navigator.canShare && navigator.canShare({ files: [file] }));
+  take.file = file;
+  $('takeReport').hidden = !session.start;
+  $('takeSheet').hidden = false;
+}
+function downloadTake() {
+  if (!take) return;
+  const a = document.createElement('a');
+  a.href = take.url; a.download = take.name;
+  document.body.appendChild(a); a.click(); a.remove();
+  take.saved = true;
+}
+async function shareTake() {
+  if (!take) return;
+  try { await navigator.share({ files: [take.file], title: take.name }); take.saved = true; }
+  catch (err) { if (!err || err.name !== 'AbortError') downloadTake(); }
+}
+function leaveTake(again) {
+  if (take && !take.saved && !confirm('This video is not saved yet. Leave it anyway?')) return;
+  $('takeSheet').hidden = true; $('takeVideo').removeAttribute('src');
+  if (take) { URL.revokeObjectURL(take.url); take = null; }
+  if (again) { F.setPos(0); render(true); openRecSheet(); }
+}
+$('recBtn').onclick = openRecSheet;
+$('recStop').onclick = stopRecording;
+$('startRec').onclick = startRecording;
+$('cancelRec').onclick = () => { $('recSheet').hidden = true; closeCamera(); };
+$('camFace').onchange = openCamera;
+$('camQ').onchange = openCamera;
+$('takeDownload').onclick = downloadTake;
+$('takeShare').onclick = shareTake;
+$('takeDone').onclick = () => leaveTake(false);
+$('takeAgain').onclick = () => leaveTake(true);
+$('takeReport').onclick = () => showReport();
+window.addEventListener('beforeunload', e => { if (recorder || (take && !take.saved)) { e.preventDefault(); e.returnValue = ''; } });
 
 // Report after a voice session.
 function showReport() {
