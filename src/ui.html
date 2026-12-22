@@ -181,7 +181,7 @@ select { background: var(--stage); border: 1px solid var(--line); border-radius:
 #recStop { background: var(--tally); border-color: var(--tally); color: #fff; font-weight: 700; font-variant-numeric: tabular-nums; }
 #recStop::before { background: #fff; animation: blink 1.2s steps(2, start) infinite; }
 @keyframes blink { to { visibility: hidden; } }
-body.recording .brand, body.recording #edit, body.recording #slidesBtn, body.recording #set, body.recording #mic, body.recording #recBtn, body.recording .pace { display: none; }
+body.recording .brand, body.recording #edit, body.recording #slidesBtn, body.recording #set, body.recording #mic, body.recording #recBtn, body.recording #takesBtn, body.recording .pace { display: none; }
 body.recording .dock, body.recording .slidebar { display: none; }
 body.recording .bar { justify-content: space-between; }
 body.recording #text { padding-top: 16vh; }
@@ -198,7 +198,13 @@ body.recording #banner { bottom: auto; top: 8px; }
   text-shadow: 0 6px 30px rgba(0,0,0,.7); z-index: 3; pointer-events: none;
 }
 #takeVideo { width: 100%; max-height: 50vh; border-radius: 10px; background: #000; }
-#recStatus, #takeInfo { font-size: 13px; color: var(--dim); }
+#recStatus, #takeInfo, #takesInfo { font-size: 13px; color: var(--dim); }
+#takeInfo.warn, #takesInfo.warn { color: var(--tally); font-weight: 700; }
+#takeList { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+#takeList li { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+#takeList .tk { flex: 1 1 180px; min-width: 0; font-size: 14px; }
+#takeList .tk small { display: block; color: var(--dim); font-size: 12px; }
+#takeList .del { color: var(--tally); }
 @media (prefers-reduced-motion: reduce) { .ln, .w { transition: none; } }
 </style>
 
@@ -211,6 +217,7 @@ body.recording #banner { bottom: auto; top: 8px; }
   <button id="slidesBtn" type="button">Slides</button>
   <button id="set" type="button">Settings</button>
   <button id="recBtn" type="button">Record video</button>
+  <button id="takesBtn" type="button" hidden>My takes</button>
   <button id="recStop" type="button" hidden>Stop 0:00</button>
 </header>
 
@@ -228,6 +235,7 @@ body.recording #banner { bottom: auto; top: 8px; }
   <div id="note" hidden></div>
   <div id="banner" hidden><small>Waiting for you</small><b id="next"></b></div>
   <video id="cam" class="selfie" playsinline muted autoplay hidden></video>
+  <video id="camSrc" playsinline muted autoplay aria-hidden="true" style="position:fixed;left:0;top:0;width:2px;height:2px;opacity:0;pointer-events:none"></video>
   <div id="count" hidden></div>
 </main>
 
@@ -309,6 +317,7 @@ body.recording #banner { bottom: auto; top: 8px; }
     <p>Your script scrolls near the top of the screen, close to the camera, and follows your voice while you record. Hold the phone upright for Reels, Shorts and TikTok, or sideways for YouTube.</p>
     <video id="camBig" class="selfie" playsinline muted autoplay></video>
     <div class="field"><label for="camFace">Camera</label><select id="camFace"><option value="user">Front (selfie)</option><option value="environment">Back</option></select></div>
+    <div class="field"><label for="camZoom">Zoom <b id="zoomVal">1.0×</b></label><input id="camZoom" type="range" min="1" max="3" step="0.1" value="1"></div>
     <div class="field"><label for="camQ">Quality</label><select id="camQ"><option value="720">Standard (720p, smaller file)</option><option value="1080">High (1080p)</option></select></div>
     <div class="field"><label for="camShow">See yourself</label><select id="camShow"><option value="1">Small picture in the corner</option><option value="0">Hide while recording</option></select></div>
     <span id="recStatus"></span>
@@ -321,8 +330,18 @@ body.recording #banner { bottom: auto; top: 8px; }
     <h2>Your video</h2>
     <video id="takeVideo" playsinline controls></video>
     <span id="takeInfo"></span>
-    <p>Save it before you record again. On iPhone, tap Save video and choose <b>Save Video</b> to put it in Photos.</p>
+    <p>Every take stays on this phone under <b>My takes</b> until you delete it, even after Done or Record again. To put it in Photos on iPhone, tap Save video and choose <b>Save Video</b>.</p>
     <div class="row"><button id="takeReport" type="button">Session report</button><button id="takeAgain" type="button">Record again</button><button id="takeDownload" type="button">Download file</button><button id="takeShare" class="primary" type="button">Save video</button><button id="takeDone" type="button">Done</button></div>
+  </div>
+</div>
+
+<div class="sheet" id="takesSheet" hidden>
+  <div class="card">
+    <h2>My takes</h2>
+    <p>Your recordings are kept here on this phone until you delete them. Save the ones you want to Photos or your files, then delete them to free up space.</p>
+    <ul id="takeList"></ul>
+    <span id="takesInfo"></span>
+    <div class="row"><button id="closeTakes" class="primary" type="button">Done</button></div>
   </div>
 </div>
 
@@ -987,18 +1006,71 @@ async function openCamera() {
     return;
   }
   const selfie = $('camFace').value === 'user';
-  [$('camBig'), $('cam')].forEach(v => { v.srcObject = camStream; v.classList.toggle('selfie', selfie); v.play().catch(() => {}); });
+  [$('camBig'), $('cam')].forEach(v => v.classList.toggle('selfie', selfie));
+  previewStream(camStream);
+  applyZoom();
   if (recEngine() === 'local' && !voskModel) {
     recStatus('Getting voice-follow ready (about 40 MB the first time)…');
     try { await loadModel(); } catch (err) { recStatus('Voice-follow could not download, so the script won\'t follow you this time. You can still record, and tap words to move along.'); $('startRec').disabled = false; return; }
   }
   const s = camStream.getVideoTracks()[0].getSettings();
-  recStatus(s.width ? 'Camera ready: ' + s.width + ' × ' + s.height + '.' : 'Camera ready.');
+  const left = await spaceLeft();
+  recStatus((s.width ? 'Camera ready: ' + s.width + ' × ' + s.height + '.' : 'Camera ready.')
+    + (left !== null && left < 300 * 1048576 ? ' This phone is nearly out of space for takes. Open My takes, save and delete old ones first.' : ''));
   $('startRec').disabled = false;
 }
+// Zoom: phones whose camera zooms by itself (many Android phones) zoom natively.
+// Elsewhere, including iPhone, the camera picture is cropped onto a canvas and the
+// canvas is what gets recorded, so the saved video shows exactly the zoomed view.
+let zoomStream = null, zoomRaf = 0, nativeZoom = null;
+const camZoom = () => +$('camZoom').value || 1;
+function previewStream(st) { [$('camBig'), $('cam')].forEach(v => { if (v.srcObject !== st) { v.srcObject = st; v.play().catch(() => {}); } }); }
+function stopZoomCanvas() {
+  cancelAnimationFrame(zoomRaf); zoomRaf = 0;
+  if (zoomStream) zoomStream.getTracks().forEach(t => t.stop());
+  zoomStream = null;
+}
+function applyZoom() {
+  const z = camZoom();
+  $('zoomVal').textContent = z.toFixed(1) + '×';
+  store.set('zoom', String(z));
+  if (!camStream) return;
+  const vt = camStream.getVideoTracks()[0];
+  const caps = vt && vt.getCapabilities ? vt.getCapabilities() : {};
+  nativeZoom = caps.zoom && caps.zoom.max > caps.zoom.min ? caps.zoom : null;
+  if (nativeZoom) {
+    vt.applyConstraints({ advanced: [{ zoom: Math.max(nativeZoom.min, Math.min(nativeZoom.max, z)) }] }).catch(() => {});
+    previewStream(camStream);
+    return;
+  }
+  if (z <= 1.01) { if (!recorder) { stopZoomCanvas(); previewStream(camStream); } return; }
+  if (zoomStream) return; // the drawing loop reads the zoom each frame
+  const src = $('camSrc');
+  src.srcObject = camStream; src.play().catch(() => {});
+  const c = document.createElement('canvas'); c.width = 1280; c.height = 720;
+  const g = c.getContext('2d');
+  const draw = () => {
+    const vw = src.videoWidth, vh = src.videoHeight;
+    if (vw && vh) {
+      if (c.width !== vw || c.height !== vh) { c.width = vw; c.height = vh; }
+      const zz = camZoom(), sw = vw / zz, sh = vh / zz;
+      g.drawImage(src, (vw - sw) / 2, (vh - sh) / 2, sw, sh, 0, 0, vw, vh);
+    }
+    zoomRaf = requestAnimationFrame(draw);
+  };
+  draw();
+  zoomStream = c.captureStream ? c.captureStream(30) : null;
+  if (zoomStream) previewStream(zoomStream);
+}
+// What gets recorded: the zoomed canvas picture when it is in use, plus the camera's sound.
+function recStream() {
+  if (!zoomStream) return camStream;
+  return new MediaStream([...zoomStream.getVideoTracks(), ...camStream.getAudioTracks()]);
+}
 function closeCamera() {
+  stopZoomCanvas();
   if (camStream) camStream.getTracks().forEach(t => t.stop());
-  camStream = null;
+  camStream = null; $('camSrc').srcObject = null;
   [$('camBig'), $('cam')].forEach(v => { v.srcObject = null; });
 }
 function openRecSheet() {
@@ -1039,9 +1111,9 @@ function beginRecorder() {
   const mime = recMime();
   const h = +$('camQ').value;
   try {
-    recorder = new MediaRecorder(camStream, Object.assign({ videoBitsPerSecond: h >= 1080 ? 8000000 : 5000000, audioBitsPerSecond: 128000 }, mime ? { mimeType: mime } : {}));
+    recorder = new MediaRecorder(recStream(), Object.assign({ videoBitsPerSecond: h >= 1080 ? 8000000 : 5000000, audioBitsPerSecond: 128000 }, mime ? { mimeType: mime } : {}));
   } catch (err) {
-    try { recorder = new MediaRecorder(camStream); } catch (e) { note('Recording could not start in this browser.'); endRecordingUI(); return; }
+    try { recorder = new MediaRecorder(recStream()); } catch (e) { note('Recording could not start in this browser.'); endRecordingUI(); return; }
   }
   chunks = [];
   recorder.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
@@ -1075,14 +1147,90 @@ function finishTake() {
   const ext = /mp4/.test(type) ? 'mp4' : 'webm';
   const d = new Date();
   const name = 'Elite Prompter ' + d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0') + ' ' + String(d.getHours()).padStart(2, '0') + '.' + String(d.getMinutes()).padStart(2, '0') + '.' + ext;
-  take = { blob, url: URL.createObjectURL(blob), name, saved: false };
-  $('takeVideo').src = take.url;
-  $('takeInfo').textContent = fmtTime(ms) + ' long, ' + (blob.size / 1048576).toFixed(1) + ' MB, ' + ext.toUpperCase() + ' file.';
-  const file = new File([blob], name, { type });
-  $('takeShare').hidden = !(navigator.canShare && navigator.canShare({ files: [file] }));
-  take.file = file;
+  const rec = { id: 'take:' + d.getTime(), name, type, ms, size: blob.size, created: d.getTime(), blob };
+  showTake(rec, false);
   $('takeReport').hidden = !session.start;
+  $('takeInfo').textContent += ' Keeping it on this phone…';
+  storeTake(rec).then(() => {
+    if (take && take.id === rec.id) { take.stored = true; $('takeInfo').textContent = takeLine(rec) + ' Kept on this phone in My takes.'; }
+  }).catch(err => {
+    if (take && take.id === rec.id) {
+      $('takeInfo').classList.add('warn');
+      $('takeInfo').textContent = takeLine(rec) + (isFull(err)
+        ? ' This phone is out of space, so this take is NOT kept. Tap Save video now, then delete old takes in My takes.'
+        : ' This take could not be kept on the phone. Tap Save video now so you do not lose it.');
+    }
+  });
+}
+function takeLine(r) { return fmtTime(r.ms) + ' long, ' + (r.size / 1048576).toFixed(1) + ' MB, ' + (/mp4/.test(r.type) ? 'MP4' : 'WEBM') + ' file.'; }
+function showTake(r, stored) {
+  if (take) URL.revokeObjectURL(take.url);
+  take = { id: r.id, blob: r.blob, url: URL.createObjectURL(r.blob), name: r.name, saved: false, stored };
+  take.file = new File([r.blob], r.name, { type: r.type });
+  $('takeVideo').src = take.url;
+  $('takeInfo').classList.remove('warn');
+  $('takeInfo').textContent = takeLine(r) + (stored ? ' Kept on this phone in My takes.' : '');
+  $('takeShare').hidden = !(navigator.canShare && navigator.canShare({ files: [take.file] }));
+  $('takeReport').hidden = true;
   $('takeSheet').hidden = false;
+}
+
+// Takes are kept in this browser's storage (IndexedDB), so Done, Record again or a
+// closed page never loses them. They stay until deleted in My takes.
+function isFull(err) { return !!err && (err.name === 'QuotaExceededError' || /quota|space|full/i.test(err.message || '')); }
+async function storeTake(r) {
+  try { navigator.storage && navigator.storage.persist && navigator.storage.persist().catch(() => {}); } catch (e) {}
+  await filePut(r.id, r);
+  refreshTakesBtn();
+}
+async function takeKeys() {
+  const db = await idb();
+  return new Promise(res => {
+    const q = db.transaction('files').objectStore('files').getAllKeys();
+    q.onsuccess = () => res((q.result || []).filter(k => typeof k === 'string' && k.startsWith('take:')).sort().reverse());
+    q.onerror = () => res([]);
+  });
+}
+async function refreshTakesBtn() {
+  const n = (await takeKeys().catch(() => [])).length;
+  $('takesBtn').hidden = !n;
+  $('takesBtn').textContent = 'My takes (' + n + ')';
+}
+async function spaceLeft() {
+  try { const e = await navigator.storage.estimate(); return e.quota ? e.quota - e.usage : null; } catch (e) { return null; }
+}
+async function openTakes() {
+  const list = $('takeList');
+  list.textContent = '';
+  const keys = await takeKeys();
+  for (const k of keys) {
+    const r = await fileGet(k);
+    if (!r) continue;
+    const li = document.createElement('li');
+    const info = document.createElement('span'); info.className = 'tk';
+    const d = new Date(r.created);
+    info.textContent = d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) + ', ' + d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+    const sm = document.createElement('small'); sm.textContent = takeLine(r); info.appendChild(sm);
+    const play = document.createElement('button'); play.type = 'button'; play.textContent = 'Play or save';
+    play.onclick = () => { $('takesSheet').hidden = true; showTake(r, true); };
+    const del = document.createElement('button'); del.type = 'button'; del.className = 'del'; del.textContent = 'Delete';
+    del.onclick = async () => {
+      if (!confirm('Delete this take from the phone? Saved copies in Photos or Files are not affected.')) return;
+      await filePut(k, null).catch(() => {});
+      if (take && take.id === k) take.stored = false;
+      li.remove(); refreshTakesBtn(); takesInfo(list.children.length);
+    };
+    li.append(info, play, del);
+    list.appendChild(li);
+  }
+  takesInfo(list.children.length);
+  $('takesSheet').hidden = false;
+}
+async function takesInfo(n) {
+  const el = $('takesInfo'), left = await spaceLeft();
+  el.classList.toggle('warn', left !== null && left < 300 * 1048576);
+  el.textContent = (n ? n + (n === 1 ? ' take' : ' takes') + ' on this phone.' : 'No takes yet. Tap Record video to make one.')
+    + (left === null ? '' : left < 300 * 1048576 ? ' Space is nearly full: save and delete some takes before recording again.' : ' About ' + (left / 1073741824).toFixed(1) + ' GB free for more takes.');
 }
 function downloadTake() {
   if (!take) return;
@@ -1097,7 +1245,7 @@ async function shareTake() {
   catch (err) { if (!err || err.name !== 'AbortError') downloadTake(); }
 }
 function leaveTake(again) {
-  if (take && !take.saved && !confirm('This video is not saved yet. Leave it anyway?')) return;
+  if (take && !take.saved && !take.stored && !confirm('This video is not saved anywhere yet. Leave it anyway?')) return;
   $('takeSheet').hidden = true; $('takeVideo').removeAttribute('src');
   if (take) { URL.revokeObjectURL(take.url); take = null; }
   if (again) { F.setPos(0); render(true); openRecSheet(); }
@@ -1108,12 +1256,18 @@ $('startRec').onclick = startRecording;
 $('cancelRec').onclick = () => { $('recSheet').hidden = true; closeCamera(); };
 $('camFace').onchange = openCamera;
 $('camQ').onchange = openCamera;
+$('camZoom').value = store.get('zoom', '1');
+$('zoomVal').textContent = (+$('camZoom').value).toFixed(1) + '×';
+$('camZoom').oninput = applyZoom;
 $('takeDownload').onclick = downloadTake;
 $('takeShare').onclick = shareTake;
 $('takeDone').onclick = () => leaveTake(false);
 $('takeAgain').onclick = () => leaveTake(true);
 $('takeReport').onclick = () => showReport();
-window.addEventListener('beforeunload', e => { if (recorder || (take && !take.saved)) { e.preventDefault(); e.returnValue = ''; } });
+$('takesBtn').onclick = openTakes;
+$('closeTakes').onclick = () => { $('takesSheet').hidden = true; };
+refreshTakesBtn();
+window.addEventListener('beforeunload', e => { if (recorder || (take && !take.saved && !take.stored)) { e.preventDefault(); e.returnValue = ''; } });
 
 // Report after a voice session.
 function showReport() {
